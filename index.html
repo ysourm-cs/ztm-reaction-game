@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reflex3D // Professional Reaction Timer</title>
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Outfit:wght@700&display=swap" rel="stylesheet">
+    <!-- Tailwind CSS for UI Layout -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js Library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            bg: '#0F172A',
+                            surface: '#1E293B',
+                            text: '#F1F5F9',
+                            ready: '#10B981',
+                            waiting: '#F59E0B',
+                            result: '#3B82F6',
+                            error: '#EF4444',
+                            secondary: '#94A3B8',
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        heading: ['Outfit', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #0F172A;
+            margin: 0;
+            overflow: hidden;
+            touch-action: manipulation;
+            user-select: none;
+        }
+        canvas {
+            display: block;
+            outline: none;
+        }
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .state-transition {
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        #game-canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+        }
+        /* Fallback stimulus for when WebGL fails */
+        #fallback-stimulus {
+            width: 120px;
+            height: 120px;
+            border-radius: 24px;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: none;
+            z-index: 5;
+            transition: transform 0.1s ease-out, background-color 0.2s ease;
+            box-shadow: 0 0 40px rgba(0,0,0,0.5);
+        }
+        .hit-zone {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 15;
+            cursor: pointer;
+        }
+        @keyframes rotate-fallback {
+            from { transform: translate(-50%, -50%) rotate(0deg); }
+            to { transform: translate(-50%, -50%) rotate(360deg); }
+        }
+        .rotating {
+            animation: rotate-fallback 4s linear infinite;
+        }
+    </style>
+</head>
+<body class="text-brand-text font-sans">
+
+    <!-- 3D Background Container -->
+    <div id="game-canvas-container"></div>
+    
+    <!-- CSS Fallback Stimulus -->
+    <div id="fallback-stimulus"></div>
+
+    <!-- Invisible Interaction Layer -->
+    <div id="hit-zone" class="hit-zone"></div>
+
+    <!-- UI Overlay -->
+    <div class="relative z-20 pointer-events-none flex flex-col h-screen p-6 md:p-10 justify-between">
+        
+        <!-- Header & Stats -->
+        <header class="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+            <div>
+                <h1 class="font-heading text-3xl md:text-4xl tracking-tight">REFLEX<span class="text-brand-result">3D</span></h1>
+                <p class="text-brand-secondary text-sm font-semibold tracking-widest uppercase">Performance Testing Lab</p>
+            </div>
+            
+            <div class="flex gap-4">
+                <div class="glass-panel rounded-xl px-5 py-3 min-w-[100px]">
+                    <div class="text-xs text-brand-secondary font-bold uppercase">Best</div>
+                    <div id="stat-best" class="text-xl font-heading text-brand-ready">-- ms</div>
+                </div>
+                <div class="glass-panel rounded-xl px-5 py-3 min-w-[100px]">
+                    <div class="text-xs text-brand-secondary font-bold uppercase">Average</div>
+                    <div id="stat-avg" class="text-xl font-heading text-brand-result">-- ms</div>
+                </div>
+                <div class="glass-panel rounded-xl px-5 py-3 min-w-[100px]">
+                    <div class="text-xs text-brand-secondary font-bold uppercase">Attempts</div>
+                    <div id="stat-count" class="text-xl font-heading">0</div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Central Messaging -->
+        <main class="flex flex-col items-center text-center">
+            <div id="status-display" class="state-transition opacity-100 transform scale-100">
+                <h2 id="main-prompt" class="font-heading text-5xl md:text-7xl mb-4 text-white">READY?</h2>
+                <p id="sub-prompt" class="text-brand-secondary text-lg max-w-md">Click anywhere to start the timer test.</p>
+            </div>
+            
+            <!-- Result Display (Hidden initially) -->
+            <div id="result-display" class="hidden flex flex-col items-center">
+                <div id="result-time" class="font-heading text-8xl text-brand-result mb-2">0</div>
+                <div class="text-brand-secondary text-xl font-medium tracking-wide">MILLISECONDS</div>
+            </div>
+        </main>
+
+        <!-- Footer Instructions -->
+        <footer class="flex justify-between items-end">
+            <div class="glass-panel rounded-lg p-4 text-xs text-brand-secondary max-w-xs space-y-2">
+                <p><strong class="text-brand-text">HOW TO PLAY:</strong> Click to start. Wait for the shape to turn <span class="text-brand-ready font-bold">GREEN</span> and react as fast as possible.</p>
+            </div>
+            <button id="reset-btn" class="pointer-events-auto bg-brand-surface hover:bg-slate-700 text-brand-secondary hover:text-white px-6 py-3 rounded-xl border border-white/10 transition-colors text-sm font-bold uppercase tracking-widest">
+                Reset Session
+            </button>
+        </footer>
+    </div>
+
+    <script>
+        /**
+         * Reflex3D - Core Application Logic
+         */
+
+        const STATES = {
+            IDLE: 'IDLE',
+            WAITING: 'WAITING',
+            READY: 'READY',
+            RESULT: 'RESULT',
+            FALSE_START: 'FALSE_START'
+        };
+
+        const THEME = {
+            IDLE: '#3B82F6',      
+            WAITING: '#F59E0B',   
+            READY: '#10B981',     
+            ERROR: '#EF4444',     
+            IDLE_HEX: 0x3B82F6,
+            WAITING_HEX: 0xF59E0B,
+            READY_HEX: 0x10B981,
+            ERROR_HEX: 0xEF4444
+        };
+
+        let currentState = STATES.IDLE;
+        let startTime = 0;
+        let timerTimeout = null;
+        let sessionStats = {
+            attempts: [],
+            best: Infinity,
+            average: 0
+        };
+
+        let engine = null;
+        const fallbackStimulus = document.getElementById('fallback-stimulus');
+
+        // --- THREE.JS ENGINE ---
+        class Engine3D {
+            constructor(containerId) {
+                this.container = document.getElementById(containerId);
+                this.isSupported = false;
+                
+                try {
+                    // Test if WebGL is actually available before trying to create renderer
+                    const canvas = document.createElement('canvas');
+                    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+                    
+                    if (!gl) {
+                        throw new Error("No WebGL context");
+                    }
+
+                    this.scene = new THREE.Scene();
+                    this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+                    
+                    this.renderer = new THREE.WebGLRenderer({ 
+                        antialias: true, 
+                        alpha: true 
+                    });
+                    
+                    this.isSupported = true;
+                    this.init();
+                } catch (e) {
+                    console.warn("WebGL initialization failed. Using 2D fallback.", e);
+                    this.isSupported = false;
+                    this.showFallback();
+                }
+            }
+
+            showFallback() {
+                if (fallbackStimulus) {
+                    fallbackStimulus.style.display = 'block';
+                    fallbackStimulus.style.backgroundColor = THEME.IDLE;
+                    fallbackStimulus.classList.add('rotating');
+                }
+            }
+
+            init() {
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                this.container.appendChild(this.renderer.domElement);
+
+                const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+                this.scene.add(ambientLight);
+
+                const pointLight = new THREE.PointLight(0xffffff, 1);
+                pointLight.position.set(5, 5, 5);
+                this.scene.add(pointLight);
+
+                const geometry = new THREE.IcosahedronGeometry(2, 0);
+                this.material = new THREE.MeshPhongMaterial({
+                    color: THEME.IDLE_HEX,
+                    flatShading: true,
+                    shininess: 100
+                });
+                this.mesh = new THREE.Mesh(geometry, this.material);
+                this.scene.add(this.mesh);
+
+                const particlesGeometry = new THREE.BufferGeometry();
+                const count = 500;
+                const positions = new Float32Array(count * 3);
+                for(let i = 0; i < count * 3; i++) {
+                    positions[i] = (Math.random() - 0.5) * 20;
+                }
+                particlesGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                const particlesMaterial = new THREE.PointsMaterial({ size: 0.05, color: 0x94A3B8 });
+                this.particles = new THREE.Points(particlesGeometry, particlesMaterial);
+                this.scene.add(this.particles);
+
+                this.camera.position.z = 8;
+
+                window.addEventListener('resize', () => this.onResize());
+                this.animate();
+            }
+
+            onResize() {
+                if (!this.isSupported) return;
+                this.camera.aspect = window.innerWidth / window.innerHeight;
+                this.camera.updateProjectionMatrix();
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+
+            setStateColor(state) {
+                const hex = THEME[state + '_HEX'];
+                const css = THEME[state];
+                
+                if (this.isSupported && this.material) {
+                    this.material.color.setHex(hex);
+                }
+                
+                if (fallbackStimulus) {
+                    fallbackStimulus.style.backgroundColor = css;
+                    fallbackStimulus.style.boxShadow = `0 0 50px ${css}44`;
+                }
+            }
+
+            pulse() {
+                if (this.isSupported && this.mesh) {
+                    this.mesh.scale.set(1.5, 1.5, 1.5);
+                    setTimeout(() => { if(this.mesh) this.mesh.scale.set(1, 1, 1); }, 100);
+                }
+                
+                if (fallbackStimulus) {
+                    fallbackStimulus.style.transform = 'translate(-50%, -50%) scale(1.4)';
+                    setTimeout(() => { fallbackStimulus.style.transform = 'translate(-50%, -50%) scale(1)'; }, 100);
+                }
+            }
+
+            animate() {
+                if (!this.isSupported) return;
+                requestAnimationFrame(() => this.animate());
+                
+                const time = Date.now() * 0.001;
+                
+                if (this.mesh) {
+                    if (currentState === STATES.WAITING) {
+                        this.mesh.rotation.y += 0.05;
+                    } else if (currentState === STATES.READY) {
+                        this.mesh.rotation.y += 0.2;
+                    } else {
+                        this.mesh.rotation.y += 0.01;
+                    }
+                    this.mesh.position.y = Math.sin(time) * 0.2;
+                }
+
+                if (this.renderer) {
+                    this.renderer.render(this.scene, this.camera);
+                }
+            }
+        }
+
+        // --- DOM ELEMENTS ---
+        const mainPrompt = document.getElementById('main-prompt');
+        const subPrompt = document.getElementById('sub-prompt');
+        const statBest = document.getElementById('stat-best');
+        const statAvg = document.getElementById('stat-avg');
+        const statCount = document.getElementById('stat-count');
+        const resultDisplay = document.getElementById('result-display');
+        const resultTime = document.getElementById('result-time');
+        const statusDisplay = document.getElementById('status-display');
+        const hitZone = document.getElementById('hit-zone');
+        const resetBtn = document.getElementById('reset-btn');
+
+        // --- GAME LOGIC ---
+
+        function handleInteraction() {
+            switch (currentState) {
+                case STATES.IDLE:
+                case STATES.RESULT:
+                case STATES.FALSE_START:
+                    startWaiting();
+                    break;
+                case STATES.WAITING:
+                    triggerFalseStart();
+                    break;
+                case STATES.READY:
+                    recordReaction();
+                    break;
+            }
+        }
+
+        function startWaiting() {
+            currentState = STATES.WAITING;
+            statusDisplay.classList.remove('hidden');
+            resultDisplay.classList.add('hidden');
+            mainPrompt.innerText = "WAIT FOR GREEN...";
+            mainPrompt.className = "font-heading text-5xl md:text-7xl mb-4 text-brand-waiting";
+            subPrompt.innerText = "Don't click too early!";
+            if(engine) engine.setStateColor('WAITING');
+
+            const delay = Math.floor(Math.random() * 4000) + 1000;
+            timerTimeout = setTimeout(() => {
+                triggerReady();
+            }, delay);
+        }
+
+        function triggerReady() {
+            currentState = STATES.READY;
+            startTime = performance.now();
+            mainPrompt.innerText = "CLICK!";
+            mainPrompt.className = "font-heading text-6xl md:text-8xl mb-4 text-brand-ready animate-pulse";
+            if(engine) {
+                engine.setStateColor('READY');
+                engine.pulse();
+            }
+        }
+
+        function recordReaction() {
+            const endTime = performance.now();
+            const reactionTime = Math.round(endTime - startTime);
+            currentState = STATES.RESULT;
+
+            sessionStats.attempts.push(reactionTime);
+            if (reactionTime < sessionStats.best) sessionStats.best = reactionTime;
+            
+            const sum = sessionStats.attempts.reduce((a, b) => a + b, 0);
+            sessionStats.average = Math.round(sum / sessionStats.attempts.length);
+
+            statusDisplay.classList.add('hidden');
+            resultDisplay.classList.remove('hidden');
+            resultTime.innerText = reactionTime;
+            
+            statCount.innerText = sessionStats.attempts.length;
+            statBest.innerText = (sessionStats.best === Infinity ? "--" : sessionStats.best) + " ms";
+            statAvg.innerText = sessionStats.average + " ms";
+            
+            if(engine) engine.setStateColor('IDLE');
+        }
+
+        function triggerFalseStart() {
+            clearTimeout(timerTimeout);
+            currentState = STATES.FALSE_START;
+            mainPrompt.innerText = "TOO SOON!";
+            mainPrompt.className = "font-heading text-5xl md:text-7xl mb-4 text-brand-error";
+            subPrompt.innerText = "Wait for the color change next time.";
+            if(engine) engine.setStateColor('ERROR');
+            statusDisplay.classList.add('animate-bounce');
+            setTimeout(() => statusDisplay.classList.remove('animate-bounce'), 500);
+        }
+
+        function resetSession() {
+            sessionStats = { attempts: [], best: Infinity, average: 0 };
+            statCount.innerText = "0";
+            statBest.innerText = "-- ms";
+            statAvg.innerText = "-- ms";
+            currentState = STATES.IDLE;
+            statusDisplay.classList.remove('hidden');
+            resultDisplay.classList.add('hidden');
+            mainPrompt.innerText = "READY?";
+            mainPrompt.className = "font-heading text-5xl md:text-7xl mb-4 text-white";
+            subPrompt.innerText = "Click anywhere to start the timer test.";
+            if(engine) engine.setStateColor('IDLE');
+        }
+
+        // --- INITIALIZATION ---
+        window.onload = function() {
+            engine = new Engine3D('game-canvas-container');
+
+            hitZone.addEventListener('mousedown', (e) => {
+                if (e.button === 0) handleInteraction();
+            });
+
+            hitZone.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                handleInteraction();
+            }, { passive: false });
+
+            resetBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                resetSession();
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'Space') {
+                    handleInteraction();
+                }
+            });
+
+            console.log("Reflex3D Engine Initialized with Fallback Support.");
+        };
+    </script>
+</body>
+</html>
